@@ -270,6 +270,38 @@ df_npmrc() {
   e_success "wrote ~/$rel (home/npmrc + local/npmrc)"
 }
 
+# df_zshrc DEST: ~/.zshrc is a real file, not a link, so apps that append to it cannot dirty the repo.
+# It only sources home/zshrc. An existing real file is kept, so app edits survive re-runs.
+df_zshrc() {
+  local dest="$1" tmp rel bdir
+  rel="${dest#$DF_TARGET/}"
+  if [ -f "$dest" ] && [ ! -L "$dest" ]; then
+    e_success "kept ~/$rel (a real file, apps may edit it)"
+    return 0
+  fi
+  if [ -n "$DF_DRY" ]; then
+    e_arrow "would write ~/$rel (sources home/zshrc)"
+    return 0
+  fi
+  tmp=$(mktemp) || return 1
+  cat > "$tmp" <<'EOF'
+# ~/.zshrc: written by install.sh. The dotfiles config is home/zshrc in the repo; apps may append below.
+if [ -f "$HOME/.config/dotfiles/env" ]; then . "$HOME/.config/dotfiles/env"; fi
+if [ -z "$DF_ROOT" ]; then echo "dotfiles: not bootstrapped; run install.sh" >&2; return 1; fi
+source "$DF_ROOT/home/zshrc"
+EOF
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    bdir="$DF_TARGET/.dotfiles-backup/$DF_RUN_TS"
+    mkdir -p "$bdir/$(dirname "$rel")"
+    mv "$dest" "$bdir/$rel"
+    e_arrow "backed up ~/$rel"
+    DF_BACKUPS=1
+  fi
+  mkdir -p "$(dirname "$dest")"
+  mv "$tmp" "$dest" && chmod 644 "$dest"
+  e_success "wrote ~/$rel (sources home/zshrc)"
+}
+
 df_tool_dirs() {  # directories that tool configs refer to and do not create themselves
   local d
   for d in "$DF_TARGET/.terraform.d/plugin-cache"; do   # terraformrc: plugin_cache_dir (terraform needs it to exist)
@@ -308,6 +340,8 @@ df_link_home() {  # df_link_home [DEST]: every home link, or only the one whose 
     fi
     if [ "$src" = home/npmrc ]; then
       df_npmrc "$DF_TARGET/$dest"
+    elif [ "$src" = home/zshrc ]; then
+      df_zshrc "$DF_TARGET/$dest"
     else
       df_link "$DF_ROOT/$src" "$DF_TARGET/$dest"
     fi
